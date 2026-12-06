@@ -1,0 +1,300 @@
+import AppKit
+import SearchbarCore
+
+final class SearchPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+final class ShadowView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill()
+    }
+}
+
+private enum Row {
+    case window(WindowInfo)
+    case app(AppEntry)
+}
+
+final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
+    private let width: CGFloat = 640
+    private let rowHeight: CGFloat = 40
+    private let maxRows = 8
+    private let shadowMargin: CGFloat = 100
+    private let windowSlots = 8
+    private let recentsKey = "recentApps"
+
+    private let panel: SearchPanel
+    private let field = NSTextField()
+    private let table = NSTableView()
+    private let scroll = NSScrollView()
+    private let background = NSVisualEffectView()
+    private let listShadow = ShadowView()
+    private let tint = NSView()
+    private var windows: [WindowInfo] = []
+    private var apps: [AppEntry] = []
+    private var results: [Row] = []
+    private var icons: [URL: NSImage] = [:]
+
+    override init() {
+        panel = SearchPanel(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: rowHeight),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        super.init()
+        configurePanel()
+        refreshIndex()
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.panel.isKeyWindow, event.keyCode == 49,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  !self.results.isEmpty else { return event }
+            self.open(self.results[max(0, self.table.selectedRow)])
+            return nil
+        }
+    }
+
+    func toggle() {
+        panel.isVisible ? hide() : show()
+    }
+
+    @objc func show() {
+        refreshIndex()
+        field.stringValue = ""
+        windows = RecentWindows.current(limit: windowSlots)
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        if let visible = screen?.visibleFrame {
+            panel.setFrameTopLeftPoint(NSPoint(x: visible.midX - width / 2 - shadowMargin, y: visible.minY + visible.height * 0.75))
+        }
+        updateResults()
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+    }
+
+    func hide() {
+        panel.orderOut(nil)
+    }
+
+    private func configurePanel() {
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.delegate = self
+
+        panel.contentView = NSView()
+        panel.appearance = NSAppearance(named: .darkAqua)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
+        shadow.shadowBlurRadius = 24
+        shadow.shadowOffset = NSSize(width: 0, height: -10)
+        listShadow.shadow = shadow
+        panel.contentView?.addSubview(listShadow)
+
+        background.material = .hudWindow
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.maskImage = roundedMask(radius: 14)
+        panel.contentView?.addSubview(background)
+
+        tint.wantsLayer = true
+        tint.layer?.cornerRadius = 14
+        tint.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        panel.contentView?.addSubview(tint)
+
+        field.delegate = self
+        field.alphaValue = 0
+        field.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
+        panel.contentView?.addSubview(field)
+
+        let column = NSTableColumn(identifier: .init("app"))
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.rowHeight = rowHeight
+        table.style = .inset
+        table.backgroundColor = .clear
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.action = #selector(launchClicked)
+
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.hasVerticalScroller = false
+        scroll.autoresizingMask = [.width, .height]
+        tint.addSubview(scroll)
+    }
+
+    private func roundedMask(radius: CGFloat) -> NSImage {
+        let size = NSSize(width: radius * 2 + 1, height: radius * 2 + 1)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+
+    private func activate(_ window: WindowInfo) {
+        hide()
+        RecentWindows.activate(window)
+    }
+
+    private func layout() {
+        let rows = min(results.count, maxRows)
+        let listHeight = rows == 0 ? 0 : table.rect(ofRow: rows - 1).maxY + table.rect(ofRow: 0).minY
+        let height = max(1, listHeight)
+        let top = panel.frame.maxY
+        let m = shadowMargin
+        panel.setFrame(NSRect(x: panel.frame.minX, y: top - height - m * 2, width: width + m * 2, height: height + m * 2), display: true)
+        listShadow.isHidden = rows == 0
+        background.isHidden = rows == 0
+        tint.isHidden = rows == 0
+        listShadow.frame = NSRect(x: m, y: m, width: width, height: listHeight)
+        background.frame = listShadow.frame
+        tint.frame = listShadow.frame
+        scroll.frame = NSRect(x: 0, y: 0, width: width, height: listHeight)
+    }
+
+    private func refreshIndex() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let scanned = AppScanner.scan()
+            DispatchQueue.main.async {
+                self.apps = scanned
+                if !self.field.stringValue.isEmpty { self.updateResults() }
+            }
+        }
+    }
+
+    private var recents: [String] {
+        get { UserDefaults.standard.stringArray(forKey: recentsKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: recentsKey) }
+    }
+
+    private func updateResults() {
+        if field.stringValue.isEmpty {
+            results = windows.map(Row.window)
+        } else {
+            let hidden = Set(HiddenApps.paths)
+            let visible = apps.filter { !hidden.contains($0.url.resolvingSymlinksInPath().path) }
+            results = Ranker.rank(visible, query: field.stringValue, recents: recents, limit: .max).map(Row.app)
+        }
+        table.reloadData()
+        if !results.isEmpty {
+            table.selectRowIndexes([0], byExtendingSelection: false)
+            table.scrollRowToVisible(0)
+        }
+        layout()
+    }
+
+    private func moveSelection(_ delta: Int) {
+        guard !results.isEmpty else { return }
+        let row = max(0, min(results.count - 1, table.selectedRow + delta))
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+    }
+
+    private func launch(_ app: AppEntry) {
+        recents = Ranker.recording(app.url.path, in: recents)
+        hide()
+        NSWorkspace.shared.openApplication(at: app.url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    private func open(_ row: Row) {
+        switch row {
+        case .window(let window): activate(window)
+        case .app(let app): launch(app)
+        }
+    }
+
+    @objc private func launchClicked() {
+        guard table.clickedRow >= 0 else { return }
+        open(results[table.clickedRow])
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        let latin = KeyboardLayout.latin(field.stringValue)
+        if latin != field.stringValue, let editor = field.currentEditor() {
+            let selection = editor.selectedRange
+            field.stringValue = latin
+            editor.selectedRange = selection
+        }
+        updateResults()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)):
+            moveSelection(1)
+        case #selector(NSResponder.moveUp(_:)):
+            moveSelection(-1)
+        case #selector(NSResponder.insertNewline(_:)):
+            if !results.isEmpty { open(results[max(0, table.selectedRow)]) }
+        case #selector(NSResponder.cancelOperation(_:)):
+            hide()
+        default:
+            return false
+        }
+        return true
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        hide()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        results.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let cell = tableView.makeView(withIdentifier: .init("cell"), owner: nil) as? NSTableCellView ?? makeCell()
+        switch results[row] {
+        case .window(let window):
+            cell.textField?.stringValue = window.appName
+            cell.imageView?.image = NSRunningApplication(processIdentifier: window.pid)?.icon
+        case .app(let app):
+            cell.textField?.stringValue = app.name
+            cell.imageView?.image = icon(for: app.url)
+        }
+        return cell
+    }
+
+    private func makeCell() -> NSTableCellView {
+        let cell = NSTableCellView()
+        cell.identifier = .init("cell")
+        let image = NSImageView()
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 15)
+        label.lineBreakMode = .byTruncatingTail
+        for view in [image, label] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(view)
+        }
+        cell.imageView = image
+        cell.textField = label
+        NSLayoutConstraint.activate([
+            image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+            image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            image.widthAnchor.constraint(equalToConstant: 28),
+            image.heightAnchor.constraint(equalToConstant: 28),
+            label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+
+    private func icon(for url: URL) -> NSImage {
+        if let cached = icons[url] { return cached }
+        let image = NSWorkspace.shared.icon(forFile: url.path)
+        icons[url] = image
+        return image
+    }
+}
