@@ -17,8 +17,85 @@ private enum Row {
     case app(AppEntry)
 }
 
+private enum Focus {
+    case apps
+    case clipboard
+}
+
+private final class Card {
+    let table = NSTableView()
+    private let shadow = ShadowView()
+    private let background = NSVisualEffectView()
+    private let tint = NSView()
+    private let scroll = NSScrollView()
+
+    init(in container: NSView, rowHeight: CGFloat, owner: NSTableViewDataSource & NSTableViewDelegate, action: Selector) {
+        let shadowStyle = NSShadow()
+        shadowStyle.shadowColor = NSColor.black.withAlphaComponent(0.6)
+        shadowStyle.shadowBlurRadius = 24
+        shadowStyle.shadowOffset = NSSize(width: 0, height: -10)
+        shadow.shadow = shadowStyle
+        container.addSubview(shadow)
+
+        background.material = .hudWindow
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.maskImage = Self.roundedMask(radius: 14)
+        container.addSubview(background)
+
+        tint.wantsLayer = true
+        tint.layer?.cornerRadius = 14
+        tint.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        container.addSubview(tint)
+
+        let column = NSTableColumn(identifier: .init("app"))
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.rowHeight = rowHeight
+        table.style = .inset
+        table.backgroundColor = .clear
+        table.dataSource = owner
+        table.delegate = owner
+        table.target = owner
+        table.action = action
+
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.hasVerticalScroller = false
+        scroll.autoresizingMask = [.width, .height]
+        tint.addSubview(scroll)
+    }
+
+    func height(rows: Int) -> CGFloat {
+        rows == 0 ? 0 : table.rect(ofRow: rows - 1).maxY + table.rect(ofRow: 0).minY
+    }
+
+    func place(_ frame: NSRect) {
+        for view in [shadow, background, tint] {
+            view.frame = frame
+            view.isHidden = frame.height == 0
+        }
+        scroll.frame = NSRect(origin: .zero, size: frame.size)
+    }
+
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let size = NSSize(width: radius * 2 + 1, height: radius * 2 + 1)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+}
+
 final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     private let width: CGFloat = 640
+    private let sideWidth: CGFloat = 280
+    private let gap: CGFloat = 12
     private let rowHeight: CGFloat = 40
     private let maxRows = 8
     private let shadowMargin: CGFloat = 100
@@ -27,11 +104,13 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
 
     private let panel: SearchPanel
     private let field = NSTextField()
-    private let table = NSTableView()
-    private let scroll = NSScrollView()
-    private let background = NSVisualEffectView()
-    private let listShadow = ShadowView()
-    private let tint = NSView()
+    private var appsCard: Card!
+    private var clipboardCard: Card!
+    private var table: NSTableView { appsCard.table }
+    private var clipboardTable: NSTableView { clipboardCard.table }
+    private let clipboard = ClipboardHistory()
+    private var focus = Focus.apps
+    private var appsRow = 0
     private var windows: [WindowInfo] = []
     private var apps: [AppEntry] = []
     private var results: [Row] = []
@@ -49,9 +128,8 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         refreshIndex()
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel.isKeyWindow, event.keyCode == 49,
-                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                  !self.results.isEmpty else { return event }
-            self.open(self.results[max(0, self.table.selectedRow)])
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return event }
+            self.openSelection()
             return nil
         }
     }
@@ -64,6 +142,9 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         refreshIndex()
         field.stringValue = ""
         windows = RecentWindows.current(limit: windowSlots)
+        focus = .apps
+        clipboardTable.reloadData()
+        clipboardTable.deselectAll(nil)
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(x: visible.midX - width / 2 - shadowMargin, y: visible.minY + visible.height * 0.75))
@@ -86,60 +167,16 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.delegate = self
 
-        panel.contentView = NSView()
+        let content = NSView()
+        panel.contentView = content
         panel.appearance = NSAppearance(named: .darkAqua)
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
-        shadow.shadowBlurRadius = 24
-        shadow.shadowOffset = NSSize(width: 0, height: -10)
-        listShadow.shadow = shadow
-        panel.contentView?.addSubview(listShadow)
-
-        background.material = .hudWindow
-        background.blendingMode = .behindWindow
-        background.state = .active
-        background.maskImage = roundedMask(radius: 14)
-        panel.contentView?.addSubview(background)
-
-        tint.wantsLayer = true
-        tint.layer?.cornerRadius = 14
-        tint.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        panel.contentView?.addSubview(tint)
+        appsCard = Card(in: content, rowHeight: rowHeight, owner: self, action: #selector(launchClicked))
+        clipboardCard = Card(in: content, rowHeight: rowHeight, owner: self, action: #selector(clipboardClicked))
 
         field.delegate = self
         field.alphaValue = 0
         field.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
-        panel.contentView?.addSubview(field)
-
-        let column = NSTableColumn(identifier: .init("app"))
-        table.addTableColumn(column)
-        table.headerView = nil
-        table.rowHeight = rowHeight
-        table.style = .inset
-        table.backgroundColor = .clear
-        table.dataSource = self
-        table.delegate = self
-        table.target = self
-        table.action = #selector(launchClicked)
-
-        scroll.documentView = table
-        scroll.drawsBackground = false
-        scroll.automaticallyAdjustsContentInsets = false
-        scroll.hasVerticalScroller = false
-        scroll.autoresizingMask = [.width, .height]
-        tint.addSubview(scroll)
-    }
-
-    private func roundedMask(radius: CGFloat) -> NSImage {
-        let size = NSSize(width: radius * 2 + 1, height: radius * 2 + 1)
-        let image = NSImage(size: size, flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
-        }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        image.resizingMode = .stretch
-        return image
+        content.addSubview(field)
     }
 
     private func activate(_ window: WindowInfo) {
@@ -148,19 +185,17 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     }
 
     private func layout() {
-        let rows = min(results.count, maxRows)
-        let listHeight = rows == 0 ? 0 : table.rect(ofRow: rows - 1).maxY + table.rect(ofRow: 0).minY
-        let height = max(1, listHeight)
+        let appsHeight = appsCard.height(rows: min(results.count, maxRows))
+        let clipboardHeight = clipboardCard.height(rows: clipboard.items.count)
+        let height = max(1, appsHeight, clipboardHeight)
         let top = panel.frame.maxY
         let m = shadowMargin
-        panel.setFrame(NSRect(x: panel.frame.minX, y: top - height - m * 2, width: width + m * 2, height: height + m * 2), display: true)
-        listShadow.isHidden = rows == 0
-        background.isHidden = rows == 0
-        tint.isHidden = rows == 0
-        listShadow.frame = NSRect(x: m, y: m, width: width, height: listHeight)
-        background.frame = listShadow.frame
-        tint.frame = listShadow.frame
-        scroll.frame = NSRect(x: 0, y: 0, width: width, height: listHeight)
+        panel.setFrame(
+            NSRect(x: panel.frame.minX, y: top - height - m * 2, width: width + gap + sideWidth + m * 2, height: height + m * 2),
+            display: true
+        )
+        appsCard.place(NSRect(x: m, y: m + height - appsHeight, width: width, height: appsHeight))
+        clipboardCard.place(NSRect(x: m + width + gap, y: m + height - clipboardHeight, width: sideWidth, height: clipboardHeight))
     }
 
     private func refreshIndex() {
@@ -195,10 +230,39 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     }
 
     private func moveSelection(_ delta: Int) {
-        guard !results.isEmpty else { return }
-        let row = max(0, min(results.count - 1, table.selectedRow + delta))
-        table.selectRowIndexes([row], byExtendingSelection: false)
-        table.scrollRowToVisible(row)
+        let focused = focus == .apps ? table : clipboardTable
+        guard focused.numberOfRows > 0 else { return }
+        let row = max(0, min(focused.numberOfRows - 1, focused.selectedRow + delta))
+        focused.selectRowIndexes([row], byExtendingSelection: false)
+        focused.scrollRowToVisible(row)
+    }
+
+    private func setFocus(_ target: Focus) {
+        guard target != focus, target == .apps || !clipboard.items.isEmpty else { return }
+        focus = target
+        if target == .clipboard {
+            appsRow = max(0, table.selectedRow)
+            table.deselectAll(nil)
+            clipboardTable.selectRowIndexes([0], byExtendingSelection: false)
+        } else {
+            clipboardTable.deselectAll(nil)
+            if !results.isEmpty { table.selectRowIndexes([min(appsRow, results.count - 1)], byExtendingSelection: false) }
+        }
+    }
+
+    private func openSelection() {
+        switch focus {
+        case .apps:
+            if !results.isEmpty { open(results[max(0, table.selectedRow)]) }
+        case .clipboard:
+            copy(row: max(0, clipboardTable.selectedRow))
+        }
+    }
+
+    private func copy(row: Int) {
+        guard row < clipboard.items.count else { return }
+        hide()
+        clipboard.copy(clipboard.items[row])
     }
 
     private func launch(_ app: AppEntry) {
@@ -219,6 +283,11 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         open(results[table.clickedRow])
     }
 
+    @objc private func clipboardClicked() {
+        guard clipboardTable.clickedRow >= 0 else { return }
+        copy(row: clipboardTable.clickedRow)
+    }
+
     func controlTextDidChange(_ obj: Notification) {
         let latin = KeyboardLayout.latin(field.stringValue)
         if latin != field.stringValue, let editor = field.currentEditor() {
@@ -226,6 +295,8 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
             field.stringValue = latin
             editor.selectedRange = selection
         }
+        focus = .apps
+        clipboardTable.deselectAll(nil)
         updateResults()
     }
 
@@ -235,8 +306,12 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
             moveSelection(1)
         case #selector(NSResponder.moveUp(_:)):
             moveSelection(-1)
+        case #selector(NSResponder.moveRight(_:)):
+            setFocus(.clipboard)
+        case #selector(NSResponder.moveLeft(_:)):
+            setFocus(.apps)
         case #selector(NSResponder.insertNewline(_:)):
-            if !results.isEmpty { open(results[max(0, table.selectedRow)]) }
+            openSelection()
         case #selector(NSResponder.cancelOperation(_:)):
             hide()
         default:
@@ -250,11 +325,17 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        results.count
+        tableView === clipboardCard?.table ? clipboard.items.count : results.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("cell"), owner: nil) as? NSTableCellView ?? makeCell()
+        if tableView === clipboardTable {
+            let item = clipboard.items[row]
+            cell.textField?.stringValue = item.title
+            cell.imageView?.image = item.icon
+            return cell
+        }
         switch results[row] {
         case .window(let window):
             cell.textField?.stringValue = window.appName
