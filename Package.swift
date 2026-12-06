@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "Searchbar",
+    name: "MushinBar",
     platforms: [.macOS(.v13)],
     targets: [
-        .target(name: "SearchbarCore"),
-        .executableTarget(name: "Searchbar", dependencies: ["SearchbarCore"]),
-        .testTarget(name: "SearchbarCoreTests", dependencies: ["SearchbarCore"]),
+        .target(name: "MushinBarCore"),
+        .executableTarget(name: "MushinBar", dependencies: ["MushinBarCore"]),
+        .testTarget(name: "MushinBarCoreTests", dependencies: ["MushinBarCore"]),
     ]
 )

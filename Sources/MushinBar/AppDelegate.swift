@@ -12,17 +12,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings = SettingsController(hotKey: hotKey)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let icon = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Searchbar")?
+        let icon = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Mushin Bar")?
             .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         icon?.isTemplate = true
         statusItem.button?.image = icon
         statusItem.button?.imageScaling = .scaleNone
 
         let menu = NSMenu()
-        menu.addItem(withTitle: "Show Searchbar", action: #selector(SearchController.show), keyEquivalent: "").target = search
+        menu.addItem(withTitle: "Show Mushin Bar", action: #selector(SearchController.show), keyEquivalent: "").target = search
         menu.addItem(withTitle: "Settings…", action: #selector(SettingsController.show), keyEquivalent: ",").target = settings
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Searchbar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Mushin Bar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
     }
 

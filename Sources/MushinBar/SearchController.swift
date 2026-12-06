@@ -1,5 +1,5 @@
 import AppKit
-import SearchbarCore
+import MushinBarCore
 
 final class SearchPanel: NSPanel {
     override var canBecomeKey: Bool { true }

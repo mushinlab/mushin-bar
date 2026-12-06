@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>com.bluecubelabs.searchbar</string>
+	<string>com.mushinlab.mushinbar</string>
 	<key>CFBundleName</key>
-	<string>Searchbar</string>
+	<string>Mushin Bar</string>
 	<key>CFBundleExecutable</key>
-	<string>Searchbar</string>
+	<string>MushinBar</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

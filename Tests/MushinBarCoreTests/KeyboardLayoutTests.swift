@@ -1,5 +1,5 @@
 import XCTest
-@testable import SearchbarCore
+@testable import MushinBarCore
 
 final class KeyboardLayoutTests: XCTestCase {
     func testMapsRussianKeysToLatin() {

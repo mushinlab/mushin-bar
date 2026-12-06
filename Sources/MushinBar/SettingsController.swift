@@ -35,7 +35,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTableViewDataSourc
             backing: .buffered,
             defer: false
         )
-        window.title = "Searchbar Settings"
+        window.title = "Mushin Bar Settings"
         window.isReleasedWhenClosed = false
         window.delegate = self
 

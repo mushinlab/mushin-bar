@@ -1,5 +1,5 @@
 import XCTest
-@testable import SearchbarCore
+@testable import MushinBarCore
 
 final class RankerTests: XCTestCase {
     private func app(_ name: String) -> AppEntry {
