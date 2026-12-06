@@ -17,6 +17,13 @@ private enum Row {
     case app(AppEntry)
 }
 
+private final class RowView: NSTableRowView {
+    override var isEmphasized: Bool {
+        get { true }
+        set {}
+    }
+}
+
 private enum Focus {
     case layout
     case apps
@@ -32,13 +39,13 @@ private class Card {
     init(in container: NSView, content: NSView) {
         self.content = content
         let shadowStyle = NSShadow()
-        shadowStyle.shadowColor = NSColor.black.withAlphaComponent(0.6)
+        shadowStyle.shadowColor = NSColor.black.withAlphaComponent(0.3)
         shadowStyle.shadowBlurRadius = 24
         shadowStyle.shadowOffset = NSSize(width: 0, height: -10)
         shadow.shadow = shadowStyle
         container.addSubview(shadow)
 
-        background.material = .hudWindow
+        background.material = .sidebar
         background.blendingMode = .behindWindow
         background.state = .active
         background.maskImage = Self.roundedMask(radius: 14)
@@ -46,7 +53,6 @@ private class Card {
 
         tint.wantsLayer = true
         tint.layer?.cornerRadius = 14
-        tint.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
         container.addSubview(tint)
         tint.addSubview(content)
     }
@@ -125,6 +131,8 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private let switcher: LayoutSwitcher
     private var focus = Focus.apps
     private let layoutHighlight = NSBox()
+    private let layoutSymbol = NSImageView(image: NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)!)
+    private let layoutLabel = NSTextField(labelWithString: "Fix Layout")
     private var appsRow = 0
     private var windows: [WindowInfo] = []
     private var apps: [AppEntry] = []
@@ -160,7 +168,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         field.stringValue = ""
         windows = RecentWindows.current(limit: windowSlots)
         focus = .apps
-        layoutHighlight.isHidden = true
+        highlightLayout(false)
         clipboardTable.reloadData()
         clipboardTable.deselectAll(nil)
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
@@ -187,7 +195,6 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
 
         let content = NSView()
         panel.contentView = content
-        panel.appearance = NSAppearance(named: .darkAqua)
         appsCard = TableCard(in: content, rowHeight: rowHeight, owner: self, action: #selector(launchClicked))
         clipboardCard = TableCard(in: content, rowHeight: rowHeight, owner: self, action: #selector(clipboardClicked))
 
@@ -200,12 +207,12 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         layoutHighlight.boxType = .custom
         layoutHighlight.borderWidth = 0
         layoutHighlight.cornerRadius = 6
-        layoutHighlight.fillColor = .unemphasizedSelectedContentBackgroundColor
+        layoutHighlight.fillColor = .selectedContentBackgroundColor
         layoutHighlight.isHidden = true
-        let symbol = NSImageView(image: NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)!)
+        let symbol = layoutSymbol
         symbol.symbolConfiguration = .init(pointSize: 16, weight: .regular)
         symbol.contentTintColor = .labelColor
-        let label = NSTextField(labelWithString: "Fix Layout")
+        let label = layoutLabel
         label.font = .systemFont(ofSize: 15)
         for view in [layoutHighlight, symbol, label] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -300,7 +307,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
             break
         }
         focus = target
-        layoutHighlight.isHidden = target != .layout
+        highlightLayout(target == .layout)
         switch target {
         case .apps:
             if !results.isEmpty { table.selectRowIndexes([min(appsRow, results.count - 1)], byExtendingSelection: false) }
@@ -393,6 +400,16 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
 
     func numberOfRows(in tableView: NSTableView) -> Int {
         tableView === clipboardCard?.table ? clipboard.items.count : results.count
+    }
+
+    private func highlightLayout(_ on: Bool) {
+        layoutHighlight.isHidden = !on
+        layoutLabel.textColor = on ? .alternateSelectedControlTextColor : .labelColor
+        layoutSymbol.contentTintColor = on ? .alternateSelectedControlTextColor : .labelColor
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        RowView()
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
