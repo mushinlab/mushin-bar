@@ -56,6 +56,7 @@ private class Card {
             view.frame = frame
             view.isHidden = frame.height == 0
         }
+        shadow.frame = frame.insetBy(dx: 2, dy: 2)
         content.frame = NSRect(origin: .zero, size: frame.size)
     }
 
