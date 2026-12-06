@@ -22,14 +22,14 @@ private enum Focus {
     case clipboard
 }
 
-private final class Card {
-    let table = NSTableView()
+private class Card {
     private let shadow = ShadowView()
     private let background = NSVisualEffectView()
     private let tint = NSView()
-    private let scroll = NSScrollView()
+    private let content: NSView
 
-    init(in container: NSView, rowHeight: CGFloat, owner: NSTableViewDataSource & NSTableViewDelegate, action: Selector) {
+    init(in container: NSView, content: NSView) {
+        self.content = content
         let shadowStyle = NSShadow()
         shadowStyle.shadowColor = NSColor.black.withAlphaComponent(0.6)
         shadowStyle.shadowBlurRadius = 24
@@ -47,6 +47,36 @@ private final class Card {
         tint.layer?.cornerRadius = 14
         tint.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
         container.addSubview(tint)
+        tint.addSubview(content)
+    }
+
+    func place(_ frame: NSRect) {
+        for view in [shadow, background, tint] {
+            view.frame = frame
+            view.isHidden = frame.height == 0
+        }
+        content.frame = NSRect(origin: .zero, size: frame.size)
+    }
+
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let size = NSSize(width: radius * 2 + 1, height: radius * 2 + 1)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+}
+
+private final class TableCard: Card {
+    let table = NSTableView()
+
+    init(in container: NSView, rowHeight: CGFloat, owner: NSTableViewDataSource & NSTableViewDelegate, action: Selector) {
+        let scroll = NSScrollView()
+        super.init(in: container, content: scroll)
 
         let column = NSTableColumn(identifier: .init("app"))
         table.addTableColumn(column)
@@ -63,32 +93,10 @@ private final class Card {
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.hasVerticalScroller = false
-        scroll.autoresizingMask = [.width, .height]
-        tint.addSubview(scroll)
     }
 
     func height(rows: Int) -> CGFloat {
         rows == 0 ? 0 : table.rect(ofRow: rows - 1).maxY + table.rect(ofRow: 0).minY
-    }
-
-    func place(_ frame: NSRect) {
-        for view in [shadow, background, tint] {
-            view.frame = frame
-            view.isHidden = frame.height == 0
-        }
-        scroll.frame = NSRect(origin: .zero, size: frame.size)
-    }
-
-    private static func roundedMask(radius: CGFloat) -> NSImage {
-        let size = NSSize(width: radius * 2 + 1, height: radius * 2 + 1)
-        let image = NSImage(size: size, flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
-        }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        image.resizingMode = .stretch
-        return image
     }
 }
 
@@ -96,7 +104,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private let width: CGFloat = 640
     private let sideWidth: CGFloat = 280
     private let gap: CGFloat = 12
-    private let buttonHeight: CGFloat = 32
+    private let buttonHeight: CGFloat = 40
     private let rowHeight: CGFloat = 40
     private let maxRows = 8
     private let shadowMargin: CGFloat = 100
@@ -105,8 +113,9 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
 
     private let panel: SearchPanel
     private let field = NSTextField()
-    private var appsCard: Card!
-    private var clipboardCard: Card!
+    private var appsCard: TableCard!
+    private var clipboardCard: TableCard!
+    private var layoutCard: Card!
     private var table: NSTableView { appsCard.table }
     private var clipboardTable: NSTableView { clipboardCard.table }
     private let clipboard: ClipboardHistory
@@ -175,8 +184,8 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         let content = NSView()
         panel.contentView = content
         panel.appearance = NSAppearance(named: .darkAqua)
-        appsCard = Card(in: content, rowHeight: rowHeight, owner: self, action: #selector(launchClicked))
-        clipboardCard = Card(in: content, rowHeight: rowHeight, owner: self, action: #selector(clipboardClicked))
+        appsCard = TableCard(in: content, rowHeight: rowHeight, owner: self, action: #selector(launchClicked))
+        clipboardCard = TableCard(in: content, rowHeight: rowHeight, owner: self, action: #selector(clipboardClicked))
 
         field.delegate = self
         field.alphaValue = 0
@@ -185,12 +194,13 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
 
         layoutButton.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
         layoutButton.imagePosition = .imageLeading
-        layoutButton.bezelStyle = .rounded
-        layoutButton.controlSize = .large
+        layoutButton.isBordered = false
+        layoutButton.font = .systemFont(ofSize: 15)
+        layoutButton.contentTintColor = .labelColor
         layoutButton.toolTip = "Retype the selected text in the other keyboard layout"
         layoutButton.target = self
         layoutButton.action = #selector(fixLayoutClicked)
-        content.addSubview(layoutButton)
+        layoutCard = Card(in: content, content: layoutButton)
     }
 
     private func activate(_ window: WindowInfo) {
@@ -211,7 +221,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         )
         appsCard.place(NSRect(x: m, y: m + height - appsHeight, width: width, height: appsHeight))
         clipboardCard.place(NSRect(x: m + width + gap, y: m + height - clipboardHeight, width: sideWidth, height: clipboardHeight))
-        layoutButton.frame = NSRect(x: m + width + gap, y: m + height - sideHeight, width: sideWidth, height: buttonHeight)
+        layoutCard.place(NSRect(x: m + width + gap, y: m + height - sideHeight, width: sideWidth, height: buttonHeight))
     }
 
     private func refreshIndex() {
