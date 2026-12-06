@@ -4,6 +4,13 @@ import MushinBarCore
 struct ClipboardItem: Equatable {
     let contents: [[NSPasteboard.PasteboardType: Data]]
 
+    init?(_ pasteboard: NSPasteboard) {
+        guard let items = pasteboard.pasteboardItems, !items.isEmpty else { return nil }
+        contents = items.map { item in
+            Dictionary(item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }) { first, _ in first }
+        }
+    }
+
     var title: String {
         let urls = contents.compactMap { $0[.fileURL].flatMap { URL(dataRepresentation: $0, relativeTo: nil) } }
         if !urls.isEmpty { return urls.map(\.lastPathComponent).joined(separator: ", ") }
@@ -39,6 +46,9 @@ final class ClipboardHistory {
     ]
 
     private(set) var items: [ClipboardItem] = []
+    var isPaused = false {
+        didSet { if !isPaused { changeCount = pasteboard.changeCount } }
+    }
     private let pasteboard = NSPasteboard.general
     private var changeCount = -1
 
@@ -56,14 +66,10 @@ final class ClipboardHistory {
     }
 
     private func poll() {
-        guard pasteboard.changeCount != changeCount else { return }
+        guard !isPaused, pasteboard.changeCount != changeCount else { return }
         changeCount = pasteboard.changeCount
-        guard let pasteboardItems = pasteboard.pasteboardItems, !pasteboardItems.isEmpty,
-              pasteboardItems.allSatisfy({ Self.ignoredTypes.isDisjoint(with: $0.types) })
-        else { return }
-        let contents = pasteboardItems.map { item in
-            Dictionary(item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }) { first, _ in first }
-        }
-        items = History.recording(ClipboardItem(contents: contents), in: items, limit: Self.limit)
+        guard let types = pasteboard.types, Self.ignoredTypes.isDisjoint(with: types),
+              let item = ClipboardItem(pasteboard) else { return }
+        items = History.recording(item, in: items, limit: Self.limit)
     }
 }

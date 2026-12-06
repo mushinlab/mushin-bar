@@ -15,4 +15,14 @@ public enum KeyboardLayout {
             return ch
         })
     }
+
+    public static func swap(_ text: String, pairs: [(Character, Character)]) -> String {
+        let first = Set(pairs.map(\.0))
+        let second = Set(pairs.map(\.1))
+        let firstOnly = text.filter { first.contains($0) && !second.contains($0) }.count
+        let secondOnly = text.filter { second.contains($0) && !first.contains($0) }.count
+        let directed = secondOnly > firstOnly ? pairs.map { ($0.1, $0.0) } : pairs
+        let mapping = Dictionary(directed) { kept, _ in kept }
+        return String(text.map { mapping[$0] ?? $0 })
+    }
 }

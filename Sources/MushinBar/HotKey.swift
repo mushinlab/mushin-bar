@@ -6,16 +6,16 @@ struct Shortcut: Codable, Equatable {
     var modifiers: UInt
 
     static let standard = Shortcut(keyCode: UInt16(kVK_Space), modifiers: NSEvent.ModifierFlags.option.rawValue)
-    private static let defaultsKey = "hotkey"
+    static let searchKey = "hotkey"
+    static let convertKey = "convertHotkey"
 
-    static func load() -> Shortcut {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
-              let saved = try? JSONDecoder().decode(Shortcut.self, from: data) else { return standard }
-        return saved
+    static func load(_ key: String) -> Shortcut? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(Shortcut.self, from: data)
     }
 
-    func save() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: Self.defaultsKey)
+    func save(_ key: String) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: key)
     }
 
     var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
@@ -67,15 +67,26 @@ struct Shortcut: Codable, Equatable {
 }
 
 final class HotKey {
+    private static var nextID: UInt32 = 1
+    private let id: UInt32
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private let action: () -> Void
 
     init(action: @escaping () -> Void) {
         self.action = action
+        id = HotKey.nextID
+        HotKey.nextID += 1
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
-            Unmanaged<HotKey>.fromOpaque(userData!).takeUnretainedValue().action()
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+            let hotKey = Unmanaged<HotKey>.fromOpaque(userData!).takeUnretainedValue()
+            var pressed = EventHotKeyID()
+            GetEventParameter(
+                event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                nil, MemoryLayout<EventHotKeyID>.size, nil, &pressed
+            )
+            guard pressed.id == hotKey.id else { return OSStatus(eventNotHandledErr) }
+            hotKey.action()
             return noErr
         }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &handlerRef)
     }
@@ -83,9 +94,9 @@ final class HotKey {
     @discardableResult
     func register(_ shortcut: Shortcut) -> Bool {
         unregister()
-        let id = EventHotKeyID(signature: OSType(0x5342_4152), id: 1)
+        let hotKeyID = EventHotKeyID(signature: OSType(0x5342_4152), id: id)
         return RegisterEventHotKey(
-            UInt32(shortcut.keyCode), shortcut.carbonModifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef
+            UInt32(shortcut.keyCode), shortcut.carbonModifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef
         ) == noErr
     }
 

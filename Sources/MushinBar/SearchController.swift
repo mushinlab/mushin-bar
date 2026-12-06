@@ -96,6 +96,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private let width: CGFloat = 640
     private let sideWidth: CGFloat = 280
     private let gap: CGFloat = 12
+    private let buttonHeight: CGFloat = 32
     private let rowHeight: CGFloat = 40
     private let maxRows = 8
     private let shadowMargin: CGFloat = 100
@@ -108,7 +109,9 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private var clipboardCard: Card!
     private var table: NSTableView { appsCard.table }
     private var clipboardTable: NSTableView { clipboardCard.table }
-    private let clipboard = ClipboardHistory()
+    private let clipboard: ClipboardHistory
+    private let switcher: LayoutSwitcher
+    private let layoutButton = NSButton(title: "Fix Layout", target: nil, action: nil)
     private var focus = Focus.apps
     private var appsRow = 0
     private var windows: [WindowInfo] = []
@@ -116,7 +119,9 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private var results: [Row] = []
     private var icons: [URL: NSImage] = [:]
 
-    override init() {
+    init(clipboard: ClipboardHistory, switcher: LayoutSwitcher) {
+        self.clipboard = clipboard
+        self.switcher = switcher
         panel = SearchPanel(
             contentRect: NSRect(x: 0, y: 0, width: width, height: rowHeight),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -177,6 +182,15 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         field.alphaValue = 0
         field.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
         content.addSubview(field)
+
+        layoutButton.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
+        layoutButton.imagePosition = .imageLeading
+        layoutButton.bezelStyle = .rounded
+        layoutButton.controlSize = .large
+        layoutButton.toolTip = "Retype the selected text in the other keyboard layout"
+        layoutButton.target = self
+        layoutButton.action = #selector(fixLayoutClicked)
+        content.addSubview(layoutButton)
     }
 
     private func activate(_ window: WindowInfo) {
@@ -187,7 +201,8 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private func layout() {
         let appsHeight = appsCard.height(rows: min(results.count, maxRows))
         let clipboardHeight = clipboardCard.height(rows: clipboard.items.count)
-        let height = max(1, appsHeight, clipboardHeight)
+        let sideHeight = clipboardHeight + (clipboardHeight > 0 ? gap : 0) + buttonHeight
+        let height = max(appsHeight, sideHeight)
         let top = panel.frame.maxY
         let m = shadowMargin
         panel.setFrame(
@@ -196,6 +211,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         )
         appsCard.place(NSRect(x: m, y: m + height - appsHeight, width: width, height: appsHeight))
         clipboardCard.place(NSRect(x: m + width + gap, y: m + height - clipboardHeight, width: sideWidth, height: clipboardHeight))
+        layoutButton.frame = NSRect(x: m + width + gap, y: m + height - sideHeight, width: sideWidth, height: buttonHeight)
     }
 
     private func refreshIndex() {
@@ -281,6 +297,11 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     @objc private func launchClicked() {
         guard table.clickedRow >= 0 else { return }
         open(results[table.clickedRow])
+    }
+
+    @objc private func fixLayoutClicked() {
+        hide()
+        switcher.convertSelection()
     }
 
     @objc private func clipboardClicked() {

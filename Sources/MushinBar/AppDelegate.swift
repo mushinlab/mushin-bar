@@ -1,15 +1,20 @@
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let search = SearchController()
+    private let clipboard = ClipboardHistory()
+    private lazy var switcher = LayoutSwitcher(clipboard: clipboard)
+    private lazy var search = SearchController(clipboard: clipboard, switcher: switcher)
     private var hotKey: HotKey!
+    private var convertHotKey: HotKey!
     private var settings: SettingsController!
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         hotKey = HotKey { [weak self] in self?.search.toggle() }
-        hotKey.register(Shortcut.load())
-        settings = SettingsController(hotKey: hotKey)
+        hotKey.register(Shortcut.load(Shortcut.searchKey) ?? .standard)
+        convertHotKey = HotKey { [weak self] in self?.switcher.convertSelection() }
+        if let shortcut = Shortcut.load(Shortcut.convertKey) { convertHotKey.register(shortcut) }
+        settings = SettingsController(hotKey: hotKey, convertHotKey: convertHotKey)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let icon = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Mushin Bar")?
