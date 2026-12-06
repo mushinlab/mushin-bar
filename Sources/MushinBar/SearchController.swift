@@ -103,6 +103,7 @@ private final class TableCard: Card {
 final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     private let width: CGFloat = 640
     private let sideWidth: CGFloat = 280
+    private let leftWidth: CGFloat = 180
     private let gap: CGFloat = 12
     private let buttonHeight: CGFloat = 40
     private let rowHeight: CGFloat = 40
@@ -120,7 +121,6 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private var clipboardTable: NSTableView { clipboardCard.table }
     private let clipboard: ClipboardHistory
     private let switcher: LayoutSwitcher
-    private let layoutButton = NSButton(title: "Fix Layout", target: nil, action: nil)
     private var focus = Focus.apps
     private var appsRow = 0
     private var windows: [WindowInfo] = []
@@ -161,7 +161,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         clipboardTable.deselectAll(nil)
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
-            panel.setFrameTopLeftPoint(NSPoint(x: visible.midX - width / 2 - shadowMargin, y: visible.minY + visible.height * 0.75))
+            panel.setFrameTopLeftPoint(NSPoint(x: visible.midX - width / 2 - leftWidth - gap - shadowMargin, y: visible.minY + visible.height * 0.75))
         }
         updateResults()
         panel.makeKeyAndOrderFront(nil)
@@ -192,15 +192,26 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         field.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
         content.addSubview(field)
 
-        layoutButton.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
-        layoutButton.imagePosition = .imageLeading
-        layoutButton.isBordered = false
-        layoutButton.font = .systemFont(ofSize: 15)
-        layoutButton.contentTintColor = .labelColor
-        layoutButton.toolTip = "Retype the selected text in the other keyboard layout"
-        layoutButton.target = self
-        layoutButton.action = #selector(fixLayoutClicked)
-        layoutCard = Card(in: content, content: layoutButton)
+        let layoutRow = NSView()
+        let symbol = NSImageView(image: NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)!)
+        symbol.symbolConfiguration = .init(pointSize: 16, weight: .regular)
+        symbol.contentTintColor = .labelColor
+        let label = NSTextField(labelWithString: "Fix Layout")
+        label.font = .systemFont(ofSize: 15)
+        for view in [symbol, label] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            layoutRow.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            symbol.leadingAnchor.constraint(equalTo: layoutRow.leadingAnchor, constant: 16),
+            symbol.centerYAnchor.constraint(equalTo: layoutRow.centerYAnchor),
+            symbol.widthAnchor.constraint(equalToConstant: 28),
+            label.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 10),
+            label.centerYAnchor.constraint(equalTo: layoutRow.centerYAnchor),
+        ])
+        layoutRow.toolTip = "Retype the selected text in the other keyboard layout"
+        layoutRow.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(fixLayoutClicked)))
+        layoutCard = Card(in: content, content: layoutRow)
     }
 
     private func activate(_ window: WindowInfo) {
@@ -211,17 +222,17 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private func layout() {
         let appsHeight = appsCard.height(rows: min(results.count, maxRows))
         let clipboardHeight = clipboardCard.height(rows: clipboard.items.count)
-        let sideHeight = clipboardHeight + (clipboardHeight > 0 ? gap : 0) + buttonHeight
-        let height = max(appsHeight, sideHeight)
+        let height = max(appsHeight, clipboardHeight, buttonHeight)
         let top = panel.frame.maxY
         let m = shadowMargin
         panel.setFrame(
-            NSRect(x: panel.frame.minX, y: top - height - m * 2, width: width + gap + sideWidth + m * 2, height: height + m * 2),
+            NSRect(x: panel.frame.minX, y: top - height - m * 2, width: leftWidth + gap + width + gap + sideWidth + m * 2, height: height + m * 2),
             display: true
         )
-        appsCard.place(NSRect(x: m, y: m + height - appsHeight, width: width, height: appsHeight))
-        clipboardCard.place(NSRect(x: m + width + gap, y: m + height - clipboardHeight, width: sideWidth, height: clipboardHeight))
-        layoutCard.place(NSRect(x: m + width + gap, y: m + height - sideHeight, width: sideWidth, height: buttonHeight))
+        let appsX = m + leftWidth + gap
+        layoutCard.place(NSRect(x: m, y: m + height - buttonHeight, width: leftWidth, height: buttonHeight))
+        appsCard.place(NSRect(x: appsX, y: m + height - appsHeight, width: width, height: appsHeight))
+        clipboardCard.place(NSRect(x: appsX + width + gap, y: m + height - clipboardHeight, width: sideWidth, height: clipboardHeight))
     }
 
     private func refreshIndex() {
