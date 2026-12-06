@@ -18,6 +18,7 @@ private enum Row {
 }
 
 private enum Focus {
+    case layout
     case apps
     case clipboard
 }
@@ -105,7 +106,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private let sideWidth: CGFloat = 280
     private let leftWidth: CGFloat = 180
     private let gap: CGFloat = 12
-    private let buttonHeight: CGFloat = 40
+    private let buttonHeight: CGFloat = 50
     private let rowHeight: CGFloat = 40
     private let maxRows = 8
     private let shadowMargin: CGFloat = 100
@@ -122,6 +123,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     private let clipboard: ClipboardHistory
     private let switcher: LayoutSwitcher
     private var focus = Focus.apps
+    private let layoutHighlight = NSBox()
     private var appsRow = 0
     private var windows: [WindowInfo] = []
     private var apps: [AppEntry] = []
@@ -157,6 +159,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         field.stringValue = ""
         windows = RecentWindows.current(limit: windowSlots)
         focus = .apps
+        layoutHighlight.isHidden = true
         clipboardTable.reloadData()
         clipboardTable.deselectAll(nil)
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
@@ -193,16 +196,25 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         content.addSubview(field)
 
         let layoutRow = NSView()
+        layoutHighlight.boxType = .custom
+        layoutHighlight.borderWidth = 0
+        layoutHighlight.cornerRadius = 6
+        layoutHighlight.fillColor = .unemphasizedSelectedContentBackgroundColor
+        layoutHighlight.isHidden = true
         let symbol = NSImageView(image: NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)!)
         symbol.symbolConfiguration = .init(pointSize: 16, weight: .regular)
         symbol.contentTintColor = .labelColor
         let label = NSTextField(labelWithString: "Fix Layout")
         label.font = .systemFont(ofSize: 15)
-        for view in [symbol, label] as [NSView] {
+        for view in [layoutHighlight, symbol, label] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             layoutRow.addSubview(view)
         }
         NSLayoutConstraint.activate([
+            layoutHighlight.leadingAnchor.constraint(equalTo: layoutRow.leadingAnchor, constant: 9),
+            layoutHighlight.trailingAnchor.constraint(equalTo: layoutRow.trailingAnchor, constant: -9),
+            layoutHighlight.topAnchor.constraint(equalTo: layoutRow.topAnchor, constant: 5),
+            layoutHighlight.bottomAnchor.constraint(equalTo: layoutRow.bottomAnchor, constant: -5),
             symbol.leadingAnchor.constraint(equalTo: layoutRow.leadingAnchor, constant: 16),
             symbol.centerYAnchor.constraint(equalTo: layoutRow.centerYAnchor),
             symbol.widthAnchor.constraint(equalToConstant: 28),
@@ -267,6 +279,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     }
 
     private func moveSelection(_ delta: Int) {
+        guard focus != .layout else { return }
         let focused = focus == .apps ? table : clipboardTable
         guard focused.numberOfRows > 0 else { return }
         let row = max(0, min(focused.numberOfRows - 1, focused.selectedRow + delta))
@@ -275,15 +288,25 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
     }
 
     private func setFocus(_ target: Focus) {
-        guard target != focus, target == .apps || !clipboard.items.isEmpty else { return }
-        focus = target
-        if target == .clipboard {
+        guard target != focus, target != .clipboard || !clipboard.items.isEmpty else { return }
+        switch focus {
+        case .apps:
             appsRow = max(0, table.selectedRow)
             table.deselectAll(nil)
-            clipboardTable.selectRowIndexes([0], byExtendingSelection: false)
-        } else {
+        case .clipboard:
             clipboardTable.deselectAll(nil)
+        case .layout:
+            break
+        }
+        focus = target
+        layoutHighlight.isHidden = target != .layout
+        switch target {
+        case .apps:
             if !results.isEmpty { table.selectRowIndexes([min(appsRow, results.count - 1)], byExtendingSelection: false) }
+        case .clipboard:
+            clipboardTable.selectRowIndexes([0], byExtendingSelection: false)
+        case .layout:
+            break
         }
     }
 
@@ -293,6 +316,8 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
             if !results.isEmpty { open(results[max(0, table.selectedRow)]) }
         case .clipboard:
             copy(row: max(0, clipboardTable.selectedRow))
+        case .layout:
+            fixLayoutClicked()
         }
     }
 
@@ -337,8 +362,7 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
             field.stringValue = latin
             editor.selectedRange = selection
         }
-        focus = .apps
-        clipboardTable.deselectAll(nil)
+        setFocus(.apps)
         updateResults()
     }
 
@@ -349,9 +373,9 @@ final class SearchController: NSObject, NSTextFieldDelegate, NSTableViewDataSour
         case #selector(NSResponder.moveUp(_:)):
             moveSelection(-1)
         case #selector(NSResponder.moveRight(_:)):
-            setFocus(.clipboard)
+            setFocus(focus == .layout ? .apps : .clipboard)
         case #selector(NSResponder.moveLeft(_:)):
-            setFocus(.apps)
+            setFocus(focus == .clipboard ? .apps : .layout)
         case #selector(NSResponder.insertNewline(_:)):
             openSelection()
         case #selector(NSResponder.cancelOperation(_:)):
